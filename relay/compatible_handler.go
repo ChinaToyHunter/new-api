@@ -224,6 +224,9 @@ func doRelayRequest(c *gin.Context, info *relaycommon.RelayInfo, adaptor channel
 	}
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
+	if newAPIError == nil {
+		newAPIError = WaiveEmptyStreamFailure(c, info)
+	}
 	if newAPIError != nil {
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)

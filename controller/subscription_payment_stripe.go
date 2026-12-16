@@ -143,7 +143,7 @@ func SubscriptionRequestStripePay(c *gin.Context) {
 
 	checkoutSession, err := genStripeSubscriptionSession(referenceId, bindingToken, user.StripeCustomer, user.Email, plan.StripePriceId)
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create subscription payment link trade_no=%s plan_id=%d error=%q", referenceId, plan.Id, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create subscription payment link user_id=%d plan_id=%d error=%q", userId, plan.Id, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
@@ -171,7 +171,6 @@ func genStripeSubscriptionSession(referenceId string, bindingToken string, custo
 	if strings.TrimSpace(referenceId) == "" || strings.TrimSpace(bindingToken) == "" || strings.TrimSpace(priceId) == "" {
 		return nil, fmt.Errorf("无效的 Stripe 订阅结账参数")
 	}
-	stripe.Key = setting.StripeApiSecret
 
 	params := &stripe.CheckoutSessionParams{
 		ClientReferenceID: stripe.String(referenceId),

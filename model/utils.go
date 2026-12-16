@@ -89,6 +89,16 @@ func addNewWalletRecord(id int, value int64) {
 	batchUpdateWalletStore[id] = sum
 }
 
+func pendingBatchUpdateWalletDelta(id int) int64 {
+	if !common.BatchUpdateEnabled {
+		return 0
+	}
+	batchUpdateLocks[BatchUpdateTypeUserQuota].Lock()
+	delta := batchUpdateWalletStore[id]
+	batchUpdateLocks[BatchUpdateTypeUserQuota].Unlock()
+	return delta
+}
+
 func batchUpdate() {
 	// check if there's any data to update
 	hasData := false

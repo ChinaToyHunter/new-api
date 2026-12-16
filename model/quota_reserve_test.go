@@ -157,6 +157,21 @@ func TestBatchUpdateAccumulatesTwoMaximumRequestCharges(t *testing.T) {
 	assert.Equal(t, int64(100), getUserQuotaFromDB(t, user.Id))
 }
 
+func TestGetSettledUserQuotaIncludesPendingWalletCharges(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	common.BatchUpdateEnabled = true
+	const initial int64 = 10_000_000_000
+	user := createReserveTestUser(t, initial)
+	require.NoError(t, DecreaseUserQuota(user.Id, common.MaxQuota, false))
+	require.NoError(t, DecreaseUserQuota(user.Id, common.MaxQuota, false))
+	assert.Equal(t, initial, getUserQuotaFromDB(t, user.Id), "the batch has not flushed")
+
+	balance, err := GetSettledUserQuota(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, initial-2*common.MaxQuota, balance)
+}
+
 func TestBatchUpdateAccumulatorSaturatesOverflow(t *testing.T) {
 	resetBatchUpdateTestState(t)
 

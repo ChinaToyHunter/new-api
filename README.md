@@ -124,6 +124,8 @@ This repository is a secondary-development fork of [QuantumNous/new-api](https:/
 
 The fork publishes its own release line `v{upstream}-th.{x}` on the [Releases page](https://github.com/ChinaToyHunter/new-api/releases). Current release: [`v1.0.0-rc.25-th.13`](https://github.com/ChinaToyHunter/new-api/releases/tag/v1.0.0-rc.25-th.13).
 
+For plugin authoring and host boundaries, see [Task Plugin API v1](./pluginkit/v1.md).
+
 ---
 
 ## 📜 License

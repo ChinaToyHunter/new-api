@@ -93,6 +93,8 @@ Ce dépôt est un fork de développement secondaire de [QuantumNous/new-api](htt
 
 Le fork publie ses versions `v{upstream}-th.{x}` sur la page [Releases](https://github.com/ChinaToyHunter/new-api/releases). Version actuelle : [`v1.0.0-rc.25-th.13`](https://github.com/ChinaToyHunter/new-api/releases/tag/v1.0.0-rc.25-th.13).
 
+Le contrat et les limites de l’hôte des extensions de tâches sont détaillés dans [Task Plugin API v1](./pluginkit/v1.md).
+
 ---
 
 ## 📜 Licence

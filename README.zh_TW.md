@@ -94,6 +94,8 @@
 
 本版本使用 `v{upstream}-th.{x}` 版本線，發布於 [Releases](https://github.com/ChinaToyHunter/new-api/releases)。目前版本：[`v1.0.0-rc.25-th.13`](https://github.com/ChinaToyHunter/new-api/releases/tag/v1.0.0-rc.25-th.13)。
 
+任務外掛的編寫方式與宿主邊界見 [Task Plugin API v1](./pluginkit/v1.md)。
+
 ---
 
 ## 📜 許可證

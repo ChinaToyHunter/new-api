@@ -36,7 +36,10 @@ const (
 	stripeWalletMaxTopup           = int64(10000)
 )
 
-var createStripeCheckoutSession = session.New
+var createStripeCheckoutSession = func(params *stripe.CheckoutSessionParams) (*stripe.CheckoutSession, error) {
+	client := session.Client{B: stripe.GetBackend(stripe.APIBackend), Key: setting.StripeApiSecret}
+	return client.New(params)
+}
 
 type stripeWalletQuote struct {
 	Amount     decimal.Decimal
@@ -194,7 +197,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 
 	checkoutSession, err := genStripeCheckoutSession(referenceId, bindingToken, user.StripeCustomer, user.Email, quote, req.SuccessURL, req.CancelURL)
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create Checkout Session user_id=%d trade_no=%s amount=%d error=%q", id, referenceId, req.Amount, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create Checkout Session user_id=%d amount=%d error=%q", id, req.Amount, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
@@ -249,7 +252,7 @@ func StripeWebhook(c *gin.Context) {
 	}
 
 	signature := c.GetHeader("Stripe-Signature")
-	logger.LogInfo(ctx, common.LogText("Stripe webhook received request path=%q client_ip=%s signature=%q body=%q", c.Request.RequestURI, c.ClientIP(), signature, string(payload)))
+	logger.LogInfo(ctx, common.LogText("Stripe webhook received request path=%q client_ip=%s", c.Request.URL.Path, c.ClientIP()))
 	event, err := webhook.ConstructEventWithOptions(payload, signature, setting.StripeWebhookSecret, webhook.ConstructEventOptions{
 		IgnoreAPIVersionMismatch: true,
 	})
@@ -263,6 +266,19 @@ func StripeWebhook(c *gin.Context) {
 	callerIp := c.ClientIP()
 	logger.LogInfo(ctx, common.LogText("Stripe webhook signature verified event_type=%s client_ip=%s path=%q", string(event.Type), callerIp, c.Request.RequestURI))
 	var handlingErr error
+	switch event.Type {
+	case stripe.EventTypeCheckoutSessionCompleted, stripe.EventTypeCheckoutSessionExpired,
+		stripe.EventTypeCheckoutSessionAsyncPaymentSucceeded, stripe.EventTypeCheckoutSessionAsyncPaymentFailed:
+		if event.Data == nil {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
+		sessionID, _ := event.Data.Object["id"].(string)
+		if sessionID == "" {
+			c.AbortWithStatus(http.StatusBadRequest)
+			return
+		}
+	}
 	switch event.Type {
 	case stripe.EventTypeCheckoutSessionCompleted:
 		handlingErr = sessionCompleted(ctx, event, callerIp)
@@ -342,46 +358,7 @@ func sessionAsyncPaymentSucceeded(ctx context.Context, event stripe.Event, calle
 func sessionAsyncPaymentFailed(ctx context.Context, event stripe.Event, callerIp string) error {
 	referenceId := event.GetObjectValue("client_reference_id")
 	logger.LogWarn(ctx, common.LogText("Stripe async payment failed trade_no=%s client_ip=%s", referenceId, callerIp))
-
-	if len(referenceId) == 0 {
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed event missing order number client_ip=%s", callerIp))
-		return model.ErrPaymentExpectationInvalid
-	}
-
-	LockOrder(referenceId)
-	defer UnlockOrder(referenceId)
-
-	if err := model.ExpireSubscriptionOrder(referenceId, model.PaymentProviderStripe); err == nil {
-		logger.LogInfo(ctx, fmt.Sprintf("Stripe 订阅订单已因异步支付失败关闭 trade_no=%s client_ip=%s", referenceId, callerIp))
-		return nil
-	} else if !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
-		logger.LogError(ctx, fmt.Sprintf("Stripe 订阅订单处理异步支付失败状态失败 trade_no=%s client_ip=%s error=%q", referenceId, callerIp, err.Error()))
-		return err
-	}
-
-	topUp := model.GetTopUpByTradeNo(referenceId)
-	if topUp == nil {
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed but local order not found trade_no=%s client_ip=%s", referenceId, callerIp))
-		return model.ErrTopUpNotFound
-	}
-
-	if topUp.PaymentProvider != model.PaymentProviderStripe {
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed but order payment gateway mismatch trade_no=%s payment_provider=%s client_ip=%s", referenceId, topUp.PaymentProvider, callerIp))
-		return model.ErrPaymentMethodMismatch
-	}
-
-	if topUp.Status != common.TopUpStatusPending {
-		logger.LogInfo(ctx, common.LogText("Stripe async payment failed but order not pending, ignored trade_no=%s status=%s client_ip=%s", referenceId, topUp.Status, callerIp))
-		return nil
-	}
-
-	topUp.Status = common.TopUpStatusFailed
-	if err := topUp.Update(); err != nil {
-		logger.LogError(ctx, common.LogText("Stripe failed to mark top-up order as failed trade_no=%s client_ip=%s error=%q", referenceId, callerIp, err.Error()))
-		return err
-	}
-	logger.LogInfo(ctx, common.LogText("Stripe top-up order marked as failed trade_no=%s client_ip=%s", referenceId, callerIp))
-	return nil
+	return closeStripePendingOrder(event, referenceId, common.TopUpStatusFailed)
 }
 
 // fulfillOrder is the shared logic for crediting quota after payment is confirmed.
@@ -402,7 +379,7 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 	amountUnit, _ := strconv.ParseInt(event.GetObjectValue("amount_total"), 10, 64)
 	subscriptionSettlement := model.SubscriptionPaymentSettlement{
 		SessionID:    event.GetObjectValue("id"),
-		BindingToken: event.GetObjectValue("metadata", stripeSubscriptionBindingMetadataKey),
+		BindingToken: stripeCheckoutBindingToken(event, stripeSubscriptionBindingMetadataKey),
 		AmountUnit:   amountUnit,
 		Currency:     strings.ToUpper(event.GetObjectValue("currency")),
 	}
@@ -426,7 +403,7 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 	}
 	settlement := model.StripeSettlement{
 		SessionID:    event.GetObjectValue("id"),
-		BindingToken: event.GetObjectValue("metadata", stripeWalletBindingMetadataKey),
+		BindingToken: stripeCheckoutBindingToken(event, stripeWalletBindingMetadataKey),
 		AmountUnit:   amountUnit,
 		Currency:     strings.ToUpper(event.GetObjectValue("currency")),
 		CustomerID:   customerId,
@@ -444,38 +421,66 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 func sessionExpired(ctx context.Context, event stripe.Event) error {
 	referenceId := event.GetObjectValue("client_reference_id")
 	status := event.GetObjectValue("status")
-	if "expired" != status {
+	if status != "expired" {
 		logger.LogWarn(ctx, common.LogText("Stripe checkout.expired has unexpected status, ignored trade_no=%s status=%s", referenceId, status))
 		return nil
 	}
+	return closeStripePendingOrder(event, referenceId, common.TopUpStatusExpired)
+}
 
-	if len(referenceId) == 0 {
-		logger.LogWarn(ctx, common.LogText("Stripe checkout.expired missing order number"))
+// The client reference is only a lookup hint for existing fork orders. Before
+// changing status, authenticate the exact Checkout Session and server-written
+// metadata. The expected session cannot be replaced after it has been bound.
+func closeStripePendingOrder(event stripe.Event, referenceId, topUpStatus string) error {
+	if referenceId == "" {
 		return model.ErrPaymentExpectationInvalid
 	}
-
-	// Subscription order expiration
 	LockOrder(referenceId)
 	defer UnlockOrder(referenceId)
-	if err := model.ExpireSubscriptionOrder(referenceId, model.PaymentProviderStripe); err == nil {
-		logger.LogInfo(ctx, common.LogText("Stripe subscription order expired trade_no=%s", referenceId))
-		return nil
-	} else if err != nil && !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
-		logger.LogError(ctx, common.LogText("Stripe subscription order expiry processing failed trade_no=%s error=%q", referenceId, err.Error()))
-		return err
+
+	if order := model.GetSubscriptionOrderByTradeNo(referenceId); order != nil {
+		if order.PaymentProvider != model.PaymentProviderStripe {
+			return model.ErrPaymentMethodMismatch
+		}
+		if err := verifyStripeClosingSession(event, order.ExpectedSessionID, order.ExpectedBindingToken, stripeSubscriptionBindingMetadataKey); err != nil {
+			return err
+		}
+		return model.ExpireSubscriptionOrder(referenceId, model.PaymentProviderStripe)
 	}
 
-	err := model.UpdatePendingTopUpStatus(referenceId, model.PaymentProviderStripe, common.TopUpStatusExpired)
-	if errors.Is(err, model.ErrTopUpNotFound) {
-		logger.LogWarn(ctx, common.LogText("Stripe top-up order not found, cannot mark as expired trade_no=%s", referenceId))
+	topUp := model.GetTopUpByTradeNo(referenceId)
+	if topUp == nil {
+		return model.ErrTopUpNotFound
+	}
+	if topUp.PaymentProvider != model.PaymentProviderStripe {
+		return model.ErrPaymentMethodMismatch
+	}
+	if err := verifyStripeClosingSession(event, topUp.ExpectedSessionID, topUp.ExpectedBindingToken, stripeWalletBindingMetadataKey); err != nil {
 		return err
 	}
-	if err != nil {
-		logger.LogError(ctx, common.LogText("Stripe top-up order expiry processing failed trade_no=%s error=%q", referenceId, err.Error()))
-		return err
-	}
+	return model.UpdatePendingTopUpStatus(referenceId, model.PaymentProviderStripe, topUpStatus)
+}
 
-	logger.LogInfo(ctx, common.LogText("Stripe top-up order expired trade_no=%s", referenceId))
+func stripeCheckoutBindingToken(event stripe.Event, key string) string {
+	metadata, _ := event.Data.Object["metadata"].(map[string]any)
+	token, _ := metadata[key].(string)
+	return token
+}
+
+func verifyStripeClosingSession(event stripe.Event, expectedSessionID, expectedBindingToken, bindingKey string) error {
+	sessionID := event.GetObjectValue("id")
+	if sessionID == "" || expectedBindingToken == "" {
+		return model.ErrPaymentExpectationInvalid
+	}
+	if stripeCheckoutBindingToken(event, bindingKey) != expectedBindingToken {
+		return model.ErrPaymentSettlementMismatch
+	}
+	if expectedSessionID == "" {
+		return model.ErrStripeSessionBindingPending
+	}
+	if sessionID != expectedSessionID {
+		return model.ErrPaymentSettlementMismatch
+	}
 	return nil
 }
 
@@ -492,8 +497,6 @@ func genStripeCheckoutSession(referenceID string, bindingToken string, customerI
 	if quote.AmountUnit <= 0 || quote.Currency != stripeWalletCurrency {
 		return nil, fmt.Errorf("无效的 Stripe 充值报价")
 	}
-
-	stripe.Key = setting.StripeApiSecret
 
 	if successURL == "" {
 		successURL = paymentReturnPath("/usage-logs")

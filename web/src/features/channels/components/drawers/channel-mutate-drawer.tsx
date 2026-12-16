@@ -240,6 +240,7 @@ import {
 } from '../model-mapping-editor'
 import { ModelProtocolRulesSetting } from '../model-protocol-rules-setting'
 import { ModelRedirectPanel } from '../model-redirect-panel'
+import { PluginChannelRoutes } from '../plugin-channel-routes'
 import { ResponsesWebSocketSetting } from '../responses-websocket-setting'
 import { UpstreamModelSelection } from '../upstream-model-selection'
 import {
@@ -343,6 +344,7 @@ const SENSITIVE_FORM_FIELDS = [
   'http_protocol',
   'http2_connection_shards',
   'tls_insecure_skip_verify',
+  'no_charge_empty_failure',
   'pass_through_body_enabled',
   'responses_websocket_enabled',
   'fake_stream_enabled',
@@ -363,6 +365,7 @@ const SENSITIVE_FORM_FIELDS = [
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
   'plugin_config',
+  'plugin_routes',
   'plugin_config_draft',
 ] satisfies (keyof ChannelFormValues)[]
 
@@ -939,6 +942,7 @@ export function ChannelMutateDrawer({
         // Settings belong to the plugin that declared them.
         if (previousKey !== plugin.key) {
           form.setValue('plugin_config', {}, { shouldDirty: true })
+          form.setValue('plugin_routes', {}, { shouldDirty: true })
           form.setValue('plugin_config_draft', null, { shouldDirty: true })
         }
         if (!plugin.responsesWebsocket) {
@@ -5119,6 +5123,12 @@ export function ChannelMutateDrawer({
         }
         routing={
           <>
+            {boundTaskPlugin?.relayRoutes?.length ? (
+              <PluginChannelRoutes
+                routes={boundTaskPlugin.relayRoutes}
+                disabled={sensitiveLocked || isSubmitting}
+              />
+            ) : null}
             {redirectPanelActive ? redirectPanelNotice : modelMappingFields}
             {routingFields}
           </>

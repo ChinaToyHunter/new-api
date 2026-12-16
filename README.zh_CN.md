@@ -133,6 +133,8 @@
 
 本版本使用 `v{upstream}-th.{x}` 版本线，发布于 [Releases](https://github.com/ChinaToyHunter/new-api/releases)。当前版本：[`v1.0.0-rc.25-th.13`](https://github.com/ChinaToyHunter/new-api/releases/tag/v1.0.0-rc.25-th.13)。
 
+任务插件的编写方式与宿主边界见 [Task Plugin API v1](./pluginkit/v1.md)。
+
 ---
 
 ## 📜 许可证

@@ -395,9 +395,8 @@ func TestGenStripeCheckoutSession_UsesExistingCustomerAndRejectsInvalidQuote(t *
 func setupStripeWebhookTest(t *testing.T) *gorm.DB {
 	t.Helper()
 
-	// Stripe controller fixtures use fresh SQLite databases. Invalidate the
-	// process-wide plan cache so a previous fixture cannot leak plan ID 1.
-	model.InvalidateSubscriptionPlanCache(1)
+	// Clear fixture-local cache state without publishing a sync task.
+	require.NoError(t, model.PurgeSubscriptionPlanCache())
 	previousDB := model.DB
 	previousLogDB := model.LOG_DB
 	previousMainDatabaseType := common.MainDatabaseType()
@@ -425,7 +424,7 @@ func setupStripeWebhookTest(t *testing.T) *gorm.DB {
 	confirmPaymentComplianceForTest(t)
 
 	t.Cleanup(func() {
-		model.InvalidateSubscriptionPlanCache(1)
+		assert.NoError(t, model.PurgeSubscriptionPlanCache())
 		model.DB = previousDB
 		model.LOG_DB = previousLogDB
 		common.SetDatabaseTypes(previousMainDatabaseType, previousLogDatabaseType)
@@ -536,6 +535,47 @@ func getStripeWebhookUserQuota(t *testing.T, db *gorm.DB, userID int) int64 {
 	var user model.User
 	require.NoError(t, db.Select("quota").Where("id = ?", userID).First(&user).Error)
 	return user.Quota
+}
+
+func TestStripeWebhook_ClosingEventsRequireStoredSessionBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name, eventType, metadataKey, wantStatus string
+		subscription                             bool
+	}{
+		{"wallet expiry", string(stripe.EventTypeCheckoutSessionExpired), stripeWalletBindingMetadataKey, common.TopUpStatusExpired, false},
+		{"subscription failure", string(stripe.EventTypeCheckoutSessionAsyncPaymentFailed), stripeSubscriptionBindingMetadataKey, common.TopUpStatusExpired, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupStripeWebhookTest(t)
+			const tradeNo, sessionID = "stripe-close-test", "cs_expected"
+			if tc.subscription {
+				insertStripeWebhookSubscriptionOrder(t, db, tradeNo, sessionID)
+			} else {
+				insertStripeWebhookTopUp(t, db, tradeNo, sessionID)
+			}
+			for _, event := range []struct{ session, token, want string }{
+				{"cs_other", stripeWebhookBindingToken, common.TopUpStatusPending},
+				{sessionID, "different_binding", common.TopUpStatusPending},
+				{sessionID, stripeWebhookBindingToken, tc.wantStatus},
+			} {
+				payload := stripeCheckoutSessionPayloadWithType(tc.eventType, tradeNo, event.session, tc.metadataKey, event.token, 200, "usd", "unpaid")
+				if tc.eventType == string(stripe.EventTypeCheckoutSessionExpired) {
+					payload = bytes.Replace(payload, []byte(`"status":"complete"`), []byte(`"status":"expired"`), 1)
+				}
+				response := invokeStripeWebhook(signedStripeWebhookRequest(t, payload))
+				assert.Equal(t, http.StatusOK, response.Code)
+				if tc.subscription {
+					order := model.GetSubscriptionOrderByTradeNo(tradeNo)
+					require.NotNil(t, order)
+					assert.Equal(t, event.want, order.Status)
+				} else {
+					order := model.GetTopUpByTradeNo(tradeNo)
+					require.NotNil(t, order)
+					assert.Equal(t, event.want, order.Status)
+				}
+			}
+		})
+	}
 }
 
 func TestStripeWebhook_MatchingBindingRecoversSessionAndSettlesExactlyOnce(t *testing.T) {

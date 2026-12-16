@@ -93,6 +93,8 @@
 
 本 fork は [Releases](https://github.com/ChinaToyHunter/new-api/releases) で `v{upstream}-th.{x}` のリリースラインを公開しています。現在のリリースは [`v1.0.0-rc.25-th.13`](https://github.com/ChinaToyHunter/new-api/releases/tag/v1.0.0-rc.25-th.13) です。
 
+タスクプラグインの作成方法とホストの境界については、[Task Plugin API v1](./pluginkit/v1.md) を参照してください。
+
 ---
 
 ## 📜 ライセンス
