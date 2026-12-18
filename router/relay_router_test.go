@@ -2,6 +2,7 @@ package router
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,10 +10,13 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,6 +147,114 @@ func TestGeminiRelayHandsLongRunningPredictionToPluginRoute(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, recorder.Code)
 			assert.Contains(t, recorder.Body.String(), `"code":"model_not_found"`)
 		})
+	}
+}
+
+func TestVercelDecisionRelay(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}))
+	service.InitHttpClient()
+	oldMemoryCache := common.MemoryCacheEnabled
+	oldLog := common.LogConsumeEnabled
+	common.MemoryCacheEnabled, common.LogConsumeEnabled = false, true
+	oldRatios := ratio_setting.ModelRatio2JSONString()
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"decision-local":1}`))
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled, common.LogConsumeEnabled = oldMemoryCache, oldLog
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(oldRatios))
+	})
+	user := model.User{Username: "decision-test", Status: common.UserStatusEnabled, Group: "default", Quota: 10000, Setting: `{"billing_preference":"wallet_only"}`}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: "decisionclienttoken", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+
+	type upstreamRequest struct {
+		path, query, auth, googleKey, body string
+	}
+	requests := make(chan upstreamRequest, 10)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requests <- upstreamRequest{r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), r.Header.Get("X-Goog-Api-Key"), string(body)}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(string(body), "no-usage"):
+			_, _ = io.WriteString(w, `{"answers":[{"type":"predicate","name":"refund","probability":0.9}]}`)
+		case r.URL.Path == "/typesafe/v1/systemone":
+			_, _ = io.WriteString(w, `{"answers":{"refund":{"type":"noul","noul":0.9}},"usage":{"input_tokens":7,"output_tokens":0}}`)
+		default:
+			_, _ = io.WriteString(w, `{"answers":[{"type":"predicate","name":"refund","probability":0.9}],"usage":{"input_tokens":7,"output_tokens":0}}`)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL := upstream.URL
+	mapping := `{"decision-local":"google/gemini-decision-2"}`
+	priority := int64(9)
+	// A higher priority non-Vercel channel must never receive these requests.
+	other := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "other", Status: common.ChannelStatusEnabled, Key: "other", Models: "decision-local", Group: "default", Priority: &priority, BaseURL: &baseURL}
+	vercel := model.Channel{Type: constant.ChannelTypeVercel, Name: "vercel", Status: common.ChannelStatusEnabled, Key: "upstream-test-token", Models: "decision-local", Group: "default", ModelMapping: &mapping, BaseURL: &baseURL}
+	for _, ch := range []*model.Channel{&other, &vercel} {
+		require.NoError(t, model.DB.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+	}
+	engine := gin.New()
+	SetRelayRouter(engine)
+	for _, tc := range []struct {
+		name, path, aiKey, body, upstreamPath, reply string
+		status                                       int
+	}{
+		{"OpenAI", "/v1/decisions", "bearer", `{"model":"decision-local","input":"Refunded","questions":[{"type":"predicate","name":"refund","instructions":"Refunded?"}]}`, "/v1/decisions", `"probability":0.9`, 200},
+		{"Gemini", "/v1beta/decisions?key=must-not-forward", "google", `{"model":"decision-local","input":[{"type":"text","text":"Refunded"}],"questions":{"refund":{"type":"noul","instructions":"Refunded?"}}}`, "/v1/decisions", `"noul":0.9`, 200},
+		{"TypeSafe", "/v1/typesafe/systemone", "bearer", `{"model":"decision-local","state":"Refunded","questions":{"refund":{"type":"noul","instructions":"Refunded?"}}}`, "/typesafe/v1/systemone", `"noul":0.9`, 200},
+		{"auth required", "/v1beta/decisions", "", `{"model":"decision-local","input":"test","questions":{}}`, "", `"error"`, 401},
+		{"fallback cannot change billed model", "/v1/decisions", "bearer", `{"model":"decision-local","input":"test","questions":[{"type":"predicate","instructions":"Refunded?"}],"providerOptions":{"gateway":{"models":["test"]}}}`, "", `"error"`, 400},
+		{"missing usage fails closed", "/v1/decisions", "bearer", `{"model":"decision-local","input":"no-usage","questions":[{"type":"predicate","instructions":"Refunded?"}]}`, "/v1/decisions", `"error"`, 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			switch tc.aiKey {
+			case "bearer":
+				req.Header.Set("Authorization", "Bearer decisionclienttoken")
+			case "google":
+				req.Header.Set("x-goog-api-key", "decisionclienttoken")
+			}
+			res := httptest.NewRecorder()
+			engine.ServeHTTP(res, req)
+			require.Equal(t, tc.status, res.Code, res.Body.String())
+			assert.Contains(t, res.Body.String(), tc.reply)
+			if tc.upstreamPath != "" {
+				select {
+				case got := <-requests:
+					assert.Equal(t, tc.upstreamPath, got.path)
+					assert.Empty(t, got.query)
+					assert.Empty(t, got.googleKey)
+					assert.Equal(t, "Bearer upstream-test-token", got.auth)
+					assert.Contains(t, got.body, `"model":"google/gemini-decision-2"`)
+					if tc.name == "Gemini" {
+						assert.Contains(t, got.body, `"type":"predicate"`)
+						assert.Contains(t, res.Body.String(), `"total_input_tokens":7`)
+					}
+				default:
+					t.Fatal("expected an upstream request")
+				}
+			}
+			assert.Empty(t, requests)
+		})
+	}
+	var logs []model.Log
+	require.NoError(t, model.DB.Where("type = ?", model.LogTypeConsume).Find(&logs).Error)
+	require.Len(t, logs, 3)
+	for _, entry := range logs {
+		assert.Equal(t, vercel.Id, entry.ChannelId)
+		assert.Equal(t, 7, entry.PromptTokens)
+		assert.Equal(t, 0, entry.CompletionTokens)
+		assert.Equal(t, 7, entry.Quota)
 	}
 }
 

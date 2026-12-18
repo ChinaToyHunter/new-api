@@ -19,6 +19,15 @@ const (
 	EndpointTypeImageGeneration       = types.EndpointTypeImageGeneration
 	EndpointTypeEmbeddings            = types.EndpointTypeEmbeddings
 	EndpointTypeOpenAIVideo           = types.EndpointTypeOpenAIVideo
+	EndpointTypeOpenAIDecisions       = types.EndpointTypeOpenAIDecisions
+	EndpointTypeGeminiDecisions       = types.EndpointTypeGeminiDecisions
+	EndpointTypeTypeSafeSystemOne     = types.EndpointTypeTypeSafeSystemOne
+)
+
+const (
+	OpenAIDecisionsPath   = "/v1/decisions"
+	GeminiDecisionsPath   = "/v1beta/decisions"
+	TypeSafeSystemOnePath = "/v1/typesafe/systemone"
 )
 
 // Model names the distributor assigns to /v1/tools/search and /v1/tools/fetch,

@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relay/channel/vercel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -144,6 +145,18 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	}
 
 	endpointType = normalizeChannelTestEndpoint(channel, endpointType)
+	if channel.Type == constant.ChannelTypeVercel && endpointType == "" && common.IsVercelDecisionModel(testModel) {
+		endpointType = string(constant.EndpointTypeOpenAIDecisions)
+	}
+	decisionEndpoint := constant.EndpointType(endpointType) == constant.EndpointTypeOpenAIDecisions ||
+		constant.EndpointType(endpointType) == constant.EndpointTypeGeminiDecisions ||
+		constant.EndpointType(endpointType) == constant.EndpointTypeTypeSafeSystemOne
+	if decisionEndpoint {
+		if channel.Type != constant.ChannelTypeVercel {
+			return testResult{context: c, localErr: errors.New("decision endpoint tests require a Vercel channel")}
+		}
+		isStream = false
+	}
 
 	requestPath := "/v1/chat/completions"
 
@@ -226,6 +239,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	if endpointType != "" {
 		// 根据指定的端点类型设置 relayFormat
 		switch constant.EndpointType(endpointType) {
+		case constant.EndpointTypeOpenAIDecisions, constant.EndpointTypeGeminiDecisions, constant.EndpointTypeTypeSafeSystemOne:
+			relayFormat = types.RelayFormatDecision
 		case constant.EndpointTypeOpenAI:
 			relayFormat = types.RelayFormatOpenAI
 		case constant.EndpointTypeOpenAIResponse:
@@ -418,6 +433,10 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	default:
 		switch req := request.(type) {
+		case *dto.DecisionRequest:
+			var data []byte
+			data, err = vercel.BuildDecisionRequest(c.Request.URL.Path, req.RawBody, info.UpstreamModelName)
+			convertedRequest = json.RawMessage(data)
 		case *dto.GeneralOpenAIRequest:
 			convertedRequest, err = adaptor.ConvertOpenAIRequest(c, info, req)
 		case *dto.ClaudeRequest:
@@ -476,6 +495,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
+	if decisionEndpoint {
+		if err := vercel.ValidateDecisionTarget(jsonData, info.UpstreamModelName); err != nil {
+			return testResult{context: c, localErr: err, newAPIError: types.NewError(err, types.ErrorCodeInvalidRequest)}
+		}
+	}
 	requestBody := bytes.NewBuffer(jsonData)
 	c.Request.Body = io.NopCloser(bytes.NewBuffer(jsonData))
 	resp, err := adaptor.DoRequest(c, info, requestBody)
@@ -508,7 +532,13 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			}
 		}
 	}
-	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
+	var usageA any
+	var respErr *types.NewAPIError
+	if decisionEndpoint {
+		usageA, respErr = vercel.ReadDecisionResponse(c, info, httpResp, jsonData)
+	} else {
+		usageA, respErr = adaptor.DoResponse(c, httpResp, info)
+	}
 	if respErr != nil {
 		return testResult{
 			context:     c,
@@ -749,6 +779,12 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 	// 根据端点类型构建不同的测试请求
 	if endpointType != "" {
 		switch constant.EndpointType(endpointType) {
+		case constant.EndpointTypeOpenAIDecisions:
+			return &dto.DecisionRequest{Model: model, RawBody: json.RawMessage(`{"input":"A ticket was refunded.","questions":[{"type":"predicate","name":"refund","instructions":"Was it refunded?"}]}`)}
+		case constant.EndpointTypeGeminiDecisions:
+			return &dto.DecisionRequest{Model: model, RawBody: json.RawMessage(`{"input":"A ticket was refunded.","questions":{"refund":{"type":"noul","instructions":"Was it refunded?"}}}`)}
+		case constant.EndpointTypeTypeSafeSystemOne:
+			return &dto.DecisionRequest{Model: model, RawBody: json.RawMessage(`{"state":"A ticket was refunded.","questions":{"refund":{"type":"noul","instructions":"Was it refunded?"}}}`)}
 		case constant.EndpointTypeEmbeddings:
 			// 返回 EmbeddingRequest
 			return &dto.EmbeddingRequest{

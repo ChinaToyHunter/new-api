@@ -1,6 +1,10 @@
 package common
 
-import "github.com/QuantumNous/new-api/constant"
+import (
+	"strings"
+
+	"github.com/QuantumNous/new-api/constant"
+)
 
 // GetEndpointTypesByChannelType 获取渠道最优先端点类型（所有的渠道都支持 OpenAI 端点）
 func GetEndpointTypesByChannelType(channelType int, modelName string) []constant.EndpointType {
@@ -55,6 +59,9 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 			constant.EndpointTypeOpenAIAlphaSearch,
 		}
 	case constant.ChannelTypeVercel:
+		if IsVercelDecisionModel(modelName) {
+			return []constant.EndpointType{constant.EndpointTypeOpenAIDecisions, constant.EndpointTypeGeminiDecisions, constant.EndpointTypeTypeSafeSystemOne}
+		}
 		endpointTypes = []constant.EndpointType{
 			constant.EndpointTypeOpenAI,
 			constant.EndpointTypeOpenAIResponse,
@@ -87,4 +94,36 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 		endpointTypes = append([]constant.EndpointType{constant.EndpointTypeImageGeneration}, endpointTypes...)
 	}
 	return endpointTypes
+}
+
+// IsVercelDecisionModel recognizes Decision catalog slugs and their bare IDs.
+func IsVercelDecisionModel(model string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
+	provider, id, qualified := strings.Cut(model, "/")
+	if !qualified {
+		id = provider
+		provider = ""
+	}
+	switch provider {
+	case "":
+		return strings.HasPrefix(id, "gemini-decision-") || strings.HasSuffix(id, "-decisions") || id == "jev" || strings.HasPrefix(id, "jev-")
+	case "google":
+		return strings.HasPrefix(id, "gemini-decision-")
+	case "openai":
+		return strings.HasSuffix(id, "-decisions")
+	case "typesafe-ai":
+		return id == "jev" || strings.HasPrefix(id, "jev-")
+	case "heygen":
+		return strings.HasPrefix(id, "heygen-decision-")
+	case "microsoft":
+		return strings.HasPrefix(id, "decision-") || strings.HasPrefix(id, "microsoft-decision-")
+	case "parallel":
+		return strings.HasPrefix(id, "parallel-decisions-")
+	case "nace-ai":
+		return strings.HasPrefix(id, "drex-")
+	case "perplexity":
+		return strings.HasPrefix(id, "pplx-decider-")
+	default:
+		return false
+	}
 }

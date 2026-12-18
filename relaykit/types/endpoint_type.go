@@ -18,6 +18,9 @@ const (
 	EndpointTypeImageGeneration       EndpointType = "image-generation"
 	EndpointTypeEmbeddings            EndpointType = "embeddings"
 	EndpointTypeOpenAIVideo           EndpointType = "openai-video"
+	EndpointTypeOpenAIDecisions       EndpointType = "openai-decisions"
+	EndpointTypeGeminiDecisions       EndpointType = "gemini-decisions"
+	EndpointTypeTypeSafeSystemOne     EndpointType = "typesafe-systemone"
 )
 
 // Finish reasons shared by the OpenAI-compatible response formats.

@@ -3,6 +3,8 @@ package model
 import (
 	"slices"
 
+	"github.com/QuantumNous/new-api/common"
+
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -94,6 +96,13 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true
+		}
+		switch filter.RequestPath {
+		case constant.OpenAIDecisionsPath, constant.GeminiDecisionsPath, constant.TypeSafeSystemOnePath:
+			return ch.Type == constant.ChannelTypeVercel
+		}
+		if ch.Type == constant.ChannelTypeVercel && common.IsVercelDecisionModel(modelName) {
+			return false
 		}
 		if !constant.IsAdvancedCustomChannel(ch.Type) {
 			return true

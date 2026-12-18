@@ -225,6 +225,40 @@ func TestAdaptorIdentity(t *testing.T) {
 	assert.Empty(t, adaptor.GetModelList())
 }
 
+func TestVercelDecisionModelEndpoints(t *testing.T) {
+	for _, name := range []string{"google/gemini-decision-2", "gemini-decision-1", "openai/gpt-6-luna-decisions", "typesafe-ai/jev", "typesafe-ai/jev-1.16.0"} {
+		assert.Equal(t, []constant.EndpointType{"openai-decisions", "gemini-decisions", "typesafe-systemone"}, common.GetEndpointTypesByChannelType(constant.ChannelTypeVercel, name), name)
+	}
+}
+
+func TestVercelGeminiDecisionConversion(t *testing.T) {
+	path := constant.GeminiDecisionsPath
+	body, err := BuildDecisionRequest(path, []byte(`{
+		"model":"local", "input":[{"type":"text","text":"Observe"},{"type":"image","mime_type":"image/png","data":"AQID"}],
+		"questions":{"a":{"type":"choice","instructions":"Pick","criteria":{"left":null,"right":"Right"}},"b":{"type":"score","instructions":"Score","criteria":["low","high"]}}
+	}`), "google/gemini-decision-2")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"model":"google/gemini-decision-2","input":[{"role":"user","content":[{"type":"input_text","text":"Observe"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]}],"questions":[{"type":"choice","name":"a","instructions":"Pick","choices":[{"value":"left"},{"value":"right","description":"Right"}]},{"type":"score","name":"b","instructions":"Score","levels":[{"label":"low"},{"label":"high"}]}]}`, string(body))
+	got, usage, err := ParseDecisionResponse(path, body, []byte(`{
+		"usage":{"input_tokens":20,"output_tokens":0},
+		"answers":[{"name":"a","type":"choice","choice":"right","probabilities":[{"value":"left","probability":0.1},{"value":"right","probability":0.9}]},{"name":"b","type":"score","score":0.25,"probabilities":[{"value":0,"probability":0.75},{"value":1,"probability":0.25}]}]
+	}`))
+	require.NoError(t, err)
+	assert.Equal(t, 20, usage.PromptTokens)
+	assert.Equal(t, 0, usage.CompletionTokens)
+	assert.JSONEq(t, `{"answers":{"a":{"type":"choice","choice":"right","probabilities":{"left":0.1,"right":0.9}},"b":{"type":"score","score":0.25,"probabilities":{"0":0.75,"1":0.25},"legend":{"0":"low","1":"high"}}},"usage":{"total_input_tokens":20,"total_output_tokens":0,"total_tokens":20}}`, string(got))
+
+	blocked, usage, err := ParseDecisionResponse(path, body, []byte(`{"usage":{"input_tokens":20,"output_tokens":0},"answers":[{"name":"a","type":"refusal"},{"name":"b","type":"refusal"}]}`))
+	require.NoError(t, err)
+	assert.Equal(t, 20, usage.TotalTokens)
+	assert.JSONEq(t, `{"prompt_feedback":{"block_reason":"OTHER"},"usage":{"total_input_tokens":20,"total_output_tokens":0,"total_tokens":20}}`, string(blocked))
+
+	_, err = BuildDecisionRequest(path, []byte(`{"input":[{"type":"image","uri":"https://example.org/image.png"}],"questions":{}}`), "google/gemini-decision-2")
+	assert.ErrorContains(t, err, "inline image")
+	_, _, err = ParseDecisionResponse(path, body, []byte(`{"usage":{"input_tokens":2147483647,"output_tokens":1},"answers":[]}`))
+	assert.ErrorContains(t, err, "invalid decision token usage")
+}
+
 func TestVercelChannelRegistration(t *testing.T) {
 	assert.Equal(t, 64, constant.ChannelTypeVercel)
 	assert.Equal(t, "Vercel", constant.GetChannelTypeName(constant.ChannelTypeVercel))

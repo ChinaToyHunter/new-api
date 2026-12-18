@@ -41,6 +41,20 @@ func GetAndValidateRequest(c *gin.Context, format types.RelayFormat) (request dt
 		request, err = GetAndValidateResponsesCompactionRequest(c)
 	case types.RelayFormatOpenAIAlphaSearch:
 		request, err = GetAndValidateAlphaSearchRequest(c)
+	case types.RelayFormatDecision:
+		decision := &dto.DecisionRequest{}
+		if err = common.UnmarshalBodyReusableNoCopy(c, decision); err != nil {
+			break
+		}
+		if decision.Model == "" || len(decision.Questions) == 0 {
+			err = errors.New("model and questions are required")
+			break
+		}
+		var storage common.BodyStorage
+		if storage, err = common.GetBodyStorage(c); err == nil {
+			decision.RawBody, err = storage.Bytes()
+			request = decision
+		}
 	case types.RelayFormatDeepSeekTools:
 		request, err = GetAndValidateDeepSeekToolsRequest(c)
 
