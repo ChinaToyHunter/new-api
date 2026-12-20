@@ -27,6 +27,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import type { TaskPluginOption } from '../../api'
+import { CHANNEL_TYPE_VERCEL } from '../../constants'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelsProvider, useChannels } from '../channels-provider'
 import { ChannelTestDialog } from '../dialogs/channel-test-dialog'
@@ -116,7 +117,46 @@ test('a plugin channel offers only the endpoints its plugin relays', async () =>
   ])
 })
 
-test('a built-in channel offers every endpoint', async () => {
+test.each([
+  ['OpenAI Decisions (/v1/decisions)', 'openai-decisions'],
+  ['Gemini Decisions (/v1beta/decisions)', 'gemini-decisions'],
+  ['TypeSafe System One (/v1/typesafe/systemone)', 'typesafe-systemone'],
+])('Vercel can test %s without streaming', async (label, endpointType) => {
+  const get = vi.mocked(api.get)
+  get.mockResolvedValueOnce({ data: { success: true, time: 0.1 } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel(CHANNEL_TYPE_VERCEL)} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  const stream = await screen.findByRole('switch', { name: 'Stream Mode' })
+  await user.click(stream)
+  expect(stream).toBeChecked()
+  await user.click(screen.getByRole('combobox', { name: 'Endpoint Type' }))
+  await user.click(await screen.findByRole('option', { name: label }))
+  expect(stream).toHaveAttribute('aria-disabled', 'true')
+  expect(stream).not.toBeChecked()
+
+  await user.click(screen.getByRole('button', { name: 'Test all 1 models' }))
+  await vi.waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/test/9',
+      expect.objectContaining({
+        params: {
+          model: 'model-a',
+          endpoint_type: endpointType,
+          stream: undefined,
+        },
+      })
+    )
+  )
+})
+
+test('an ordinary built-in channel keeps the generic endpoints without Vercel Decisions', async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ChannelsProvider>

@@ -138,15 +138,20 @@ describe('upstream update preview', () => {
     render(<UpstreamUpdateHarness />)
     await user.click(screen.getByRole('button', { name: 'Detect' }))
     const gpt = await screen.findByRole('checkbox', { name: 'gpt-new' })
-    const selectAll = screen.getByRole('button', { name: 'Select all' })
-    expect(selectAll).toBeDisabled()
+    const selectAll = screen.getByRole('button', { name: 'Clear selection' })
+    expect(selectAll).toBeEnabled()
 
-    await user.click(gpt)
-    await user.click(screen.getByRole('checkbox', { name: 'claude-new' }))
-    await user.click(screen.getByRole('button', { name: /^Anthropic \(1\)/ }))
     await user.click(selectAll)
+    expect(gpt).not.toBeChecked()
+    expect(
+      screen.getByRole('checkbox', { name: 'claude-new' })
+    ).not.toBeChecked()
+    expect(
+      screen.getByRole('button', { name: 'Review selected changes' })
+    ).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: /^Anthropic \(1\)/ }))
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(gpt).toBeChecked()
-    expect(selectAll).toBeDisabled()
     await user.click(screen.getByRole('button', { name: /^Anthropic \(1\)/ }))
     expect(screen.getByRole('checkbox', { name: 'claude-new' })).toBeChecked()
 
@@ -155,6 +160,28 @@ describe('upstream update preview', () => {
     expect(removal).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(removal).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(removal).not.toBeChecked()
+    await user.click(screen.getByRole('tab', { name: 'Add Models (2)' }))
+    expect(screen.getByRole('checkbox', { name: 'gpt-new' })).toBeChecked()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  test('clearing matching models preserves selections outside the search', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue(detectionResponse)
+    const user = userEvent.setup()
+    render(<UpstreamUpdateHarness />)
+    await user.click(screen.getByRole('button', { name: 'Detect' }))
+    const search = await screen.findByRole('textbox', {
+      name: 'Search models...',
+    })
+    await user.type(search, 'gpt-new')
+    await user.click(
+      screen.getByRole('button', { name: 'Deselect all matching models' })
+    )
+    expect(screen.getByRole('checkbox', { name: 'gpt-new' })).not.toBeChecked()
+    await user.clear(search)
+    expect(screen.getByRole('checkbox', { name: 'gpt-extra' })).toBeChecked()
     expect(post).toHaveBeenCalledTimes(1)
   })
 

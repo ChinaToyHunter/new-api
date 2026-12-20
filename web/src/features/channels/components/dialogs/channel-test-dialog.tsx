@@ -82,7 +82,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { updateChannel } from '../../api'
-import { CHANNEL_TYPE_TASK_PLUGIN } from '../../constants'
+import { CHANNEL_TYPE_TASK_PLUGIN, CHANNEL_TYPE_VERCEL } from '../../constants'
 import { useTaskPluginOption } from '../../hooks/use-task-plugin-option'
 import {
   channelsQueryKeys,
@@ -225,7 +225,26 @@ const endpointTypeOptions: Array<{
   },
 ]
 
+const vercelDecisionEndpoints = [
+  {
+    value: 'openai-decisions',
+    label: 'OpenAI Decisions',
+    path: '/v1/decisions',
+  },
+  {
+    value: 'gemini-decisions',
+    label: 'Gemini Decisions',
+    path: '/v1beta/decisions',
+  },
+  {
+    value: 'typesafe-systemone',
+    label: 'TypeSafe System One',
+    path: '/v1/typesafe/systemone',
+  },
+]
+
 const STREAM_INCOMPATIBLE_ENDPOINTS = new Set([
+  ...vercelDecisionEndpoints.map((option) => option.value),
   'embeddings',
   'image-generation',
   'jina-rerank',
@@ -383,19 +402,24 @@ function ChannelTestDialogContent({
       : undefined
   )
   const relayPaths = plugin?.relayPaths
-  const endpointSelectItems = useMemo(
-    () =>
-      endpointTypeOptions
-        .filter(
-          (option) =>
-            !relayPaths || !option.path || relayPaths.includes(option.path)
-        )
-        .map((option) => ({
+  const isVercel = currentRow.type === CHANNEL_TYPE_VERCEL
+  const endpointSelectItems = useMemo(() => {
+    const items = endpointTypeOptions
+      .filter(
+        (option) =>
+          !relayPaths || !option.path || relayPaths.includes(option.path)
+      )
+      .map((option) => ({ value: option.value, label: t(option.label) }))
+    if (isVercel) {
+      items.push(
+        ...vercelDecisionEndpoints.map((option) => ({
           value: option.value,
-          label: t(option.label),
-        })),
-    [relayPaths, t]
-  )
+          label: `${option.label} (${option.path})`,
+        }))
+      )
+    }
+    return items
+  }, [isVercel, relayPaths, t])
 
   const dismissBatchProgressToast = useCallback(() => {
     if (batchProgressToastIdRef.current === null) return

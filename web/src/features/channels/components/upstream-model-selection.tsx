@@ -276,9 +276,17 @@ export function UpstreamModelSelection(props: UpstreamModelSelectionProps) {
   const activeTab = counts[tabState.tab] > 0 ? tabState.tab : fallbackTab
   const hasSearch = search.trim().length > 0
   const selectedModels = new Set(props.selected)
-  const allMatchingSelected = categorized.filtered.every((model) =>
-    selectedModels.has(model)
-  )
+  const clearMatching =
+    props.showSelectAll &&
+    categorized.filtered.every((model) => selectedModels.has(model))
+  let bulkSelectionLabel = hasSearch
+    ? t('Select all matching models')
+    : t('Select all')
+  if (clearMatching) {
+    bulkSelectionLabel = hasSearch
+      ? t('Deselect all matching models')
+      : t('Clear selection')
+  }
 
   return (
     <div className='space-y-3'>
@@ -299,18 +307,21 @@ export function UpstreamModelSelection(props: UpstreamModelSelectionProps) {
               type='button'
               variant='outline'
               size='sm'
-              disabled={
-                !categorized.filtered.length ||
-                (props.showSelectAll &&
-                  (props.selectAllDisabled || allMatchingSelected))
-              }
-              onClick={() =>
-                props.onChange([
-                  ...new Set([...props.selected, ...categorized.filtered]),
-                ])
-              }
+              disabled={!categorized.filtered.length || props.selectAllDisabled}
+              onClick={() => {
+                if (clearMatching) {
+                  const matching = new Set(categorized.filtered)
+                  props.onChange(
+                    props.selected.filter((model) => !matching.has(model))
+                  )
+                } else {
+                  props.onChange([
+                    ...new Set([...props.selected, ...categorized.filtered]),
+                  ])
+                }
+              }}
             >
-              {hasSearch ? t('Select all matching models') : t('Select all')}
+              {bulkSelectionLabel}
             </Button>
           )}
         </div>
