@@ -124,6 +124,40 @@ describe('upstream update preview', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 
+  test('select all works across model categories without selecting removals or applying changes', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          add_models: ['gpt-new', 'claude-new'],
+          remove_models: ['gpt-old'],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    render(<UpstreamUpdateHarness />)
+    await user.click(screen.getByRole('button', { name: 'Detect' }))
+    const gpt = await screen.findByRole('checkbox', { name: 'gpt-new' })
+    const selectAll = screen.getByRole('button', { name: 'Select all' })
+    expect(selectAll).toBeDisabled()
+
+    await user.click(gpt)
+    await user.click(screen.getByRole('checkbox', { name: 'claude-new' }))
+    await user.click(screen.getByRole('button', { name: /^Anthropic \(1\)/ }))
+    await user.click(selectAll)
+    expect(gpt).toBeChecked()
+    expect(selectAll).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: /^Anthropic \(1\)/ }))
+    expect(screen.getByRole('checkbox', { name: 'claude-new' })).toBeChecked()
+
+    await user.click(screen.getByRole('tab', { name: 'Remove Models (1)' }))
+    const removal = screen.getByRole('checkbox', { name: 'gpt-old' })
+    expect(removal).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(removal).toBeChecked()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
   test('removals require explicit selection and a reopened preview resets selections', async () => {
     const user = userEvent.setup()
     render(<UpstreamUpdateHarness />)

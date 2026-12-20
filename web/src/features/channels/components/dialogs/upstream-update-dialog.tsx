@@ -242,6 +242,8 @@ function UpstreamUpdateSession(props: UpstreamUpdateDialogProps) {
                     existingModels={[]}
                     summaryText={t('Add Models')}
                     showChanges={false}
+                    showSelectAll
+                    selectAllDisabled={props.upstream.applyLoading}
                   />
                 </TabsContent>
                 <TabsContent value='remove' className='space-y-3'>
@@ -261,6 +263,8 @@ function UpstreamUpdateSession(props: UpstreamUpdateDialogProps) {
                     existingModels={[]}
                     summaryText={t('Remove Models')}
                     showChanges={false}
+                    showSelectAll
+                    selectAllDisabled={props.upstream.applyLoading}
                   />
                 </TabsContent>
               </Tabs>

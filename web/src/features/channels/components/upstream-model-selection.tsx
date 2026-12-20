@@ -188,6 +188,8 @@ type UpstreamModelSelectionProps = {
   redirectSourceModels?: string[]
   showChanges?: boolean
   summaryText?: string
+  showSelectAll?: boolean
+  selectAllDisabled?: boolean
   /** Renders a per-model action that starts a redirect for that model. */
   onRedirectModel?: (model: string) => void
   /** Upstream model name to the request name it is published under. */
@@ -272,6 +274,11 @@ export function UpstreamModelSelection(props: UpstreamModelSelectionProps) {
   if (counts.existing) fallbackTab = 'existing'
   else if (counts.removed) fallbackTab = 'removed'
   const activeTab = counts[tabState.tab] > 0 ? tabState.tab : fallbackTab
+  const hasSearch = search.trim().length > 0
+  const selectedModels = new Set(props.selected)
+  const allMatchingSelected = categorized.filtered.every((model) =>
+    selectedModels.has(model)
+  )
 
   return (
     <div className='space-y-3'>
@@ -287,19 +294,23 @@ export function UpstreamModelSelection(props: UpstreamModelSelectionProps) {
             {props.summaryText ??
               t('Fetched {{count}} models', { count: props.models.length })}
           </span>
-          {search.trim().length > 0 && (
+          {(hasSearch || props.showSelectAll) && (
             <Button
               type='button'
               variant='outline'
               size='sm'
-              disabled={!categorized.filtered.length}
+              disabled={
+                !categorized.filtered.length ||
+                (props.showSelectAll &&
+                  (props.selectAllDisabled || allMatchingSelected))
+              }
               onClick={() =>
                 props.onChange([
                   ...new Set([...props.selected, ...categorized.filtered]),
                 ])
               }
             >
-              {t('Select all matching models')}
+              {hasSearch ? t('Select all matching models') : t('Select all')}
             </Button>
           )}
         </div>
